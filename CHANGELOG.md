@@ -1,5 +1,10 @@
 # Release Notes
 
+## 2.0.1
+
+- A form without an image yet (a new resource) shows "Add the image first: the tags are placed on it." instead of
+  the red error "The image could not be loaded.", which is kept for an image that fails to load.
+
 ## 2.0.0 (unreleased)
 
 - Requires PHP 8.2+, Laravel 12 or 13 and Nova 5.

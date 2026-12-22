@@ -5,7 +5,13 @@
 
             <template v-else>
                 <div
-                    v-if="loadingError"
+                    v-if="noImage"
+                    class="text-sm text-gray-500"
+                >
+                    {{ __('Add the image first: the tags are placed on it.') }}
+                </div>
+                <div
+                    v-else-if="loadingError"
                     class="text-md text-red-500 font-medium"
                 >
                     {{ __('The image could not be loaded.') }}
@@ -84,6 +90,8 @@
         data: () => ({
             loading: true,
             loadingError: false,
+            // No image yet (e.g. a new resource): not an error.
+            noImage: false,
             image: null,
         }),
 
@@ -141,11 +149,12 @@
             loadImage(url) {
                 this.loading = true;
                 this.loadingError = false;
+                this.noImage = false;
                 this.image = null;
 
                 if (!url) {
                     this.loading = false;
-                    this.loadingError = true;
+                    this.noImage = true;
 
                     return Promise.resolve(false);
                 }
