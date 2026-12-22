@@ -141,6 +141,10 @@ const fillJson = (instance) => { const fd = new win.FormData(); instance.fill(fd
     // An image that does not load: a message, and no crash.
     const missing = await mount("form-nova-image-tags", { field: Vue.reactive(field({ image: "/storage/missing.jpg" })) });
     assert.match(missing.host.textContent, /The image could not be loaded\./);
+    // A new resource has no image yet: a hint, not the error.
+    const none = await mount("form-nova-image-tags", { field: Vue.reactive(field({ image: null })) });
+    assert.match(none.host.textContent, /Add the image first/);
+    assert.doesNotMatch(none.host.textContent, /could not be loaded/);
     assert.ok(!missing.host.querySelector(".loader"), "loading finished");
     assert.deepStrictEqual(missing.problems, []);
 
