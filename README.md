@@ -12,22 +12,54 @@
 
 ## Usage
 
-``` php
-.
+Tags are stored as JSON in one attribute: cast it to `array` (or `json`) on the model.
+
+```php
+// app/Models/Room.php
+protected function casts(): array
+{
+    return ['tags' => 'array'];
+}
+```
+
+```php
+use Illuminate\Support\Facades\Storage;
+use Laravel\Nova\Fields\Image;
+use Laravel\Nova\Fields\Text;
+use Stepanenko3\NovaImageTags\NovaImageTags;
+
+public function fields(NovaRequest $request): array
+{
+    return [
+        Image::make('Photo', 'photo'),
+
+        // Click on the image to add a tag. X and Y (percent of the image) are always the first fields.
+        NovaImageTags::make('Tags', 'tags', [
+            Text::make('Title', 'title')->rules('required'),
+        ])
+            // The image: the current value of `photo`, formatted to a URL,
+            // and again whenever the `photo` field changes on the form.
+            ->image('photo', $this->photo, fn ($path) => $path ? Storage::url($path) : null)
+            ->minRows(1)
+            ->maxRows(10)
+            ->canDeleteRows(true),
+    ];
+}
 ```
 
 ## Install
 
 Via Composer
 
-``` bash
-$ composer require stepanenko3/nova-image-tags
+```bash
+composer require stepanenko3/nova-image-tags
 ```
 
-## Minimum requirements
+## Requirements
 
-- Laravel Nova 4.0
-- PHP 8.0
+- PHP 8.2+
+- Laravel 12 or 13
+- Laravel Nova 5
 
 ## Screenshots
 

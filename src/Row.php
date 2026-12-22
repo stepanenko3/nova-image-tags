@@ -2,70 +2,61 @@
 
 namespace Stepanenko3\NovaImageTags;
 
+use Closure;
 use JsonSerializable;
 use Laravel\Nova\Fields\Field;
 use Laravel\Nova\Fields\FieldCollection;
 
 class Row implements JsonSerializable
 {
-    protected $fields;
-    protected $attributes;
-
-    public function __construct(FieldCollection $fields, $attributes = [])
-    {
-        $this->fields = $fields;
-        $this->attributes = $attributes;
-    }
+    final public function __construct(
+        protected FieldCollection $fields,
+        protected array $attributes = [],
+    ) {}
 
     /**
-     * Get a cloned instance with set values
-     *
-     * @param array $attributes
-     * @return Row
+     * A row with its own copy of the fields.
      */
-    public static function make(FieldCollection $fields, array $attributes = [])
+    public static function make(FieldCollection $fields, array $attributes = []): static
     {
-        $newFields = clone $fields;
-        return new static($newFields->map(function ($field) {
-            return static::cloneField($field);
-        }), $attributes);
+        return new static(
+            $fields->map(fn (Field $field) => static::cloneField($field)),
+            $attributes,
+        );
     }
 
-    /**
-     * Resolve fields using given attributes.
-     *
-     * @return void
-     */
-    public function resolve()
-    {
-        $this->fields->each->resolve($this->attributes);
-    }
-
-    public function resolveForDisplay()
-    {
-        $this->fields->each->resolveForDisplay($this->attributes);
-    }
-
-    /**
-     * Create a working field clone instance
-     *
-     * @param \Laravel\Nova\Fields\Field $original
-     * @return \Laravel\Nova\Fields\Field
-     */
-    protected static function cloneField(Field $original)
+    protected static function cloneField(Field $original): Field
     {
         $field = clone $original;
-        $callables = ['displayCallback', 'resolveCallback', 'fillCallback', 'requiredCallback'];
 
-        foreach ($callables as $callable) {
-            if (!is_a($field->$callable ?? null, \Closure::class)) continue;
-            $field->$callable = $field->$callable->bindTo($field);
+        foreach (['displayCallback', 'resolveCallback', 'fillCallback', 'requiredCallback'] as $callback) {
+            if (! ($field->{$callback} ?? null) instanceof Closure) {
+                continue;
+            }
+
+            // A static closure cannot be bound (bindTo() returns null): keep it as it is.
+            $field->{$callback} = $field->{$callback}->bindTo($field) ?? $field->{$callback};
         }
 
         return $field;
     }
 
-    public function jsonSerialize()
+    public function resolve(): void
+    {
+        $this->fields->each->resolve($this->attributes);
+    }
+
+    public function resolveForDisplay(): void
+    {
+        $this->fields->each->resolveForDisplay($this->attributes);
+    }
+
+    public function fields(): FieldCollection
+    {
+        return $this->fields;
+    }
+
+    public function jsonSerialize(): array
     {
         return [
             'fields' => $this->fields->jsonSerialize(),

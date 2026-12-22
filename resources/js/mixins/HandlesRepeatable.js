@@ -3,11 +3,18 @@ export default {
         return {
             rows: [],
             activeLocales: {},
+            nextRowKey: 0,
+            localeListeners: [],
         };
     },
 
-    mounted: function() {
-        this.rows = this.field.rows.map((row, rowIndex) => this.copyFields(row.fields, rowIndex));
+    // Rows exist before the FormField mixin's mounted() calls setInitialValue() (minRows):
+    // set in mounted(), they replaced the rows added for minRows.
+    created() {
+        this.rows = (this.field.rows || []).map((row, rowIndex) => this.copyFields(row.fields, rowIndex));
+    },
+
+    mounted() {
 
         // Listen to active locales (nova-translatable support)
         if (this.fields) {
@@ -18,22 +25,23 @@ export default {
                     ? `sr-${this.field.attribute}-${field.originalAttribute}`
                     : void 0;
 
-                const eventName = this.getAllLocalesEventName(id);
-                Nova.$on(eventName, locale => {
+                const listener = locale => {
                     this.activeLocales = {
                         ...this.activeLocales,
                         [i]: locale,
                     };
-                });
+                };
 
-                Nova.$on(this.getAllLocalesEventName(void 0), locale => {
-                    this.activeLocales = {
-                        ...this.activeLocales,
-                        [i]: locale,
-                    };
-                });
+                for (const eventName of new Set([this.getAllLocalesEventName(id), this.getAllLocalesEventName(void 0)])) {
+                    Nova.$on(eventName, listener);
+                    this.localeListeners.push([eventName, listener]);
+                }
             });
         }
+    },
+
+    beforeUnmount() {
+        this.localeListeners.forEach(([eventName, listener]) => Nova.$off(eventName, listener));
     },
 
     methods: {
@@ -45,7 +53,10 @@ export default {
         },
 
         copyFields(fields, rowIndex = void 0) {
-            if (!rowIndex) rowIndex = this.rows.length;
+            if (rowIndex === void 0) rowIndex = this.rows.length;
+
+            // A key that stays with the row (v-for), apart from its position.
+            const rowKey = this.nextRowKey++;
 
             // Return an array of fields with unique attribute
             return fields.map(field => {
@@ -58,11 +69,25 @@ export default {
 
                 return {
                     ...field,
+                    rowKey,
                     originalAttribute: field.attribute,
                     validationKey: uniqueAttribute,
                     attribute: uniqueAttribute,
                     formattedLocales,
                 };
+            });
+        },
+
+        // Attributes carry the row position, which validation errors refer to (tags.1.x):
+        // after a row is removed, the rows below move up.
+        reindexRows() {
+            this.rows.forEach((row, rowIndex) => {
+                row.forEach(field => {
+                    const uniqueAttribute = `${this.field.attribute}---${field.originalAttribute}---${rowIndex}`;
+
+                    field.attribute = uniqueAttribute;
+                    field.validationKey = uniqueAttribute;
+                });
             });
         },
 

@@ -1,5 +1,5 @@
 <template>
-    <span>{{ field.value.length }}</span>
+    <span>{{ field.rows?.length ?? 0 }}</span>
 </template>
 
 <script>

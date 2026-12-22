@@ -25,16 +25,15 @@ yarn-error.log
 .env.backup
 phpunit.xml
 .phpunit.result.cache
+.phpunit.cache
 docker-compose.override.yml
 Homestead.json
 Homestead.yaml
 
 config/version.yml
 
-package-lock.json
 composer.phar
 composer.lock
-yarn.lock
 
 _ide_helper.php
 _ide_helper_models.php

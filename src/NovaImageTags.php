@@ -2,23 +2,23 @@
 
 namespace Stepanenko3\NovaImageTags;
 
-use Exception;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Validator;
 use Laravel\Nova\Fields\Field;
 use Laravel\Nova\Fields\FieldCollection;
 use Laravel\Nova\Fields\FormData;
+use Laravel\Nova\Fields\SupportsDependentFields;
 use Laravel\Nova\Fields\Text;
 use Laravel\Nova\Http\Requests\NovaRequest;
+use Laravel\Nova\Nova;
 use Laravel\Nova\PerformsValidation;
-use Laravel\Nova\Fields\SupportsDependentFields;
-use Nova;
 use ReflectionMethod;
-use Validator;
+use Throwable;
 
 class NovaImageTags extends Field
 {
-    use SupportsDependentFields,
-        PerformsValidation;
+    use PerformsValidation;
+    use SupportsDependentFields;
 
     /**
      * The field's component.
@@ -27,132 +27,115 @@ class NovaImageTags extends Field
      */
     public $component = 'nova-image-tags';
 
-    protected $fields = [];
-    protected $rows = [];
+    protected FieldCollection $fields;
 
-    public function __construct($name, $attribute = null, $fields = [])
+    protected Collection $rows;
+
+    public function __construct($name, $attribute = null, array $fields = [])
     {
-        parent::__construct($name, $attribute, null);
+        parent::__construct($name, $attribute);
+
+        $this->rows = collect();
 
         $this->fields($fields);
-        $this->canAddRows(true);
-        $this->canDeleteRows(true);
+        $this->canAddRows();
+        $this->canDeleteRows();
     }
 
-    public function fields($fields = [])
+    /**
+     * Extra fields of every tag; X and Y (percent of the image size) always come first.
+     */
+    public function fields(array $fields = []): static
     {
-        $this->fields = FieldCollection::make(array_merge([
+        $this->fields = FieldCollection::make([
             Text::make(__('X'), 'x')
                 ->rules('required', 'numeric', 'between:0,100'),
 
             Text::make(__('Y'), 'y')
                 ->rules('required', 'numeric', 'between:0,100'),
-        ], $fields));
+
+            ...$fields,
+        ]);
+
+        return $this;
     }
 
-    public function image($attribute, $value, $formatter = null)
+    /**
+     * The image to place tags on: its URL now, and again whenever the form field `$attribute` changes.
+     * `$formatter` turns the value (for example a stored path) into a URL.
+     */
+    public function image(string $attribute, mixed $value = null, ?callable $formatter = null): static
     {
-        if (is_callable($formatter)) {
-            $value = call_user_func($formatter, $value);
-        }
+        $format = fn (mixed $value): mixed => $formatter ? $formatter($value) : $value;
 
         return $this
-            ->withMeta(['image' => $value])
+            ->withMeta(['image' => $format($value)])
             ->dependsOn(
                 $attribute,
-                function (NovaImageTags $field, NovaRequest $request, FormData $formData) use($attribute, $formatter) {
-                    $value = $formData->{$attribute};
-
-                    if (is_callable($formatter)) {
-                        $value = call_user_func($formatter, $value);
-                    }
-
-                    $field->withMeta(['image' => $value]);
+                function (NovaImageTags $field, NovaRequest $request, FormData $formData) use ($attribute, $format): void {
+                    $field->withMeta(['image' => $format($formData->{$attribute})]);
                 },
             );
     }
 
-    public function minRows($minRows = null)
+    public function minRows(?int $minRows = null): static
     {
         return $this->withMeta(['minRows' => $minRows]);
     }
 
-    public function maxRows($maxRows = null)
+    public function maxRows(?int $maxRows = null): static
     {
         return $this->withMeta(['maxRows' => $maxRows]);
     }
 
-    public function canAddRows($canAddRows = true)
+    public function canAddRows(bool $canAddRows = true): static
     {
         return $this->withMeta(['canAddRows' => $canAddRows]);
     }
 
-    public function canDeleteRows($canDeleteRows = true)
+    public function canDeleteRows(bool $canDeleteRows = true): static
     {
         return $this->withMeta(['canDeleteRows' => $canDeleteRows]);
     }
 
     /**
-     *
-     * Validate and hydrate the given attribute on the model based on the incoming request.
-     *
-     * @param NovaRequest $request
-     * @param $requestAttribute
-     * @param $model
-     * @param $attribute
+     * Inside whitecube/nova-flexible-content the layout is filled without the resource: validate here.
      */
-    protected function fillAttributeFromRequest(NovaRequest $request, $requestAttribute, $model, $attribute)
+    public function fill(NovaRequest $request, object $model)
     {
-        $value = $request->input($requestAttribute) ?? null;
-        $value = json_decode($value, true);
+        // Layout subclasses too (the package is optional, so its class is named as a string).
+        if (is_a($model, 'Whitecube\\NovaFlexibleContent\\Layouts\\Layout')) {
+            if ($request->route('resourceId')) {
+                $this->resource = $request->findModelOrFail();
+            }
 
-        // Do validation
-        $rules = $this->getFormattedRules($request);
-        Validator::make([$this->attribute => $value], $rules)->validate();
-
-        $model->{$attribute} = $value;
-    }
-
-    public function fill(NovaRequest $request, $model)
-    {
-        if (get_class($model) === 'Whitecube\NovaFlexibleContent\Layouts\Layout') {
-            $value = $request->input($this->attribute) ?? null;
-            $value = json_decode($value, true);
-
-            // Do validation
-            $this->resource = $request->findModelOrFail();
-
-            // Explicity resolve fields to get valid nova-translatable rules
+            // Resolve the fields explicitly to get valid nova-translatable rules.
             $this->fields->each->resolve($request);
-
-            $rules = $this->getFormattedRules($request);
-            Validator::make([$this->attribute => $value], $rules)->validate();
         }
 
-        parent::fill($request, $model);
+        return parent::fill($request, $model);
     }
 
-    protected function getFormattedRules(NovaRequest $request)
+    public function getFormattedRules(NovaRequest $request): array
     {
         $rules = static::formatRules(
             $request,
-            collect($this->fields)->reject(function ($field) use ($request) {
-                return $field->isReadonly($request);
-            })->mapWithKeys(function ($field) use ($request) {
-                return $field->getUpdateRules($request);
-            })->mapWithKeys(function ($value, $key) {
-                return ["{$this->attribute}.*.$key" => $value];
-            })->all()
+            $this->fields
+                ->reject(fn (Field $field) => $field->isReadonly($request))
+                ->mapWithKeys(fn (Field $field) => $field->getUpdateRules($request))
+                ->mapWithKeys(fn ($value, $key) => ["{$this->attribute}.*.{$key}" => $value])
+                ->all(),
         );
 
-        if ($this->resource) {
+        // A resource may change the rules in its own formatRules() (nova-translatable does).
+        $resource = $this->resource ? Nova::resourceForModel($this->resource) : null;
+
+        if ($resource) {
             try {
-                $resource = Nova::resourceForModel($this->resource);
                 $formatRules = new ReflectionMethod($resource, 'formatRules');
-                $formatRules->setAccessible(true);
-                $newRules = $formatRules->invoke(new $resource($this->resource), $request, $rules);
-                if ($newRules) $rules = $newRules;
-            } catch (Exception $e) {
+                $rules = $formatRules->invoke(new $resource($this->resource), $request, $rules) ?: $rules;
+            } catch (Throwable) {
+                //
             }
         }
 
@@ -160,22 +143,19 @@ class NovaImageTags extends Field
     }
 
     /**
-     * Resolve the field's and it's rows value.
+     * Resolve the field and the fields of every row.
      *
      * @param mixed $resource
-     * @param string|null $attribute
-     * @return void
      */
-    public function resolve($resource, $attribute = null)
+    public function resolve($resource, ?string $attribute = null): void
     {
-        $novaRequest = app()->make(NovaRequest::class);
-        $resolveForDisplay = $novaRequest->isResourceIndexRequest() || $novaRequest->isResourceDetailRequest();
+        $request = app(NovaRequest::class);
+        $forDisplay = $request->isResourceIndexRequest() || $request->isResourceDetailRequest();
 
-        $attribute = $attribute ?? $this->attribute;
+        $attribute ??= $this->attribute;
         $this->rows = $this->buildRows($resource, $attribute);
 
-        // Resolve rows
-        if ($resolveForDisplay) {
+        if ($forDisplay) {
             $this->rows->each->resolveForDisplay();
         } else {
             $this->rows->each->resolve();
@@ -183,36 +163,53 @@ class NovaImageTags extends Field
 
         $this->withMeta([
             'rows' => $this->rows,
-            'fields' => $this->fields->resolve(null) // Empty fields
+            // Empty fields, copied by the form for new rows.
+            'fields' => $this->fields->resolve(null),
         ]);
 
-        return parent::resolve($resource, $attribute);
+        parent::resolve($resource, $attribute);
     }
 
     /**
-     * Define the field's actual rows (as "base models") based
-     * on the field's current model & attribute
+     * The rows stored in the attribute of the resource.
      *
-     * @param mixed $resource
-     * @param string $attribute
-     * @return Illuminate\Support\Collection
+     * @return Collection<int, Row>
      */
-    public function buildRows($resource, $attribute)
+    public function buildRows(mixed $resource, string $attribute): Collection
     {
-        $value = $this->extractValueFromResource($resource, $attribute);
-        return collect($value)->map(function ($rowValue) {
-            return Row::make($this->fields, (array) $rowValue);
-        })->filter()->values();
+        return collect($this->extractValueFromResource($resource, $attribute))
+            ->map(fn (mixed $row) => Row::make($this->fields, (array) $row))
+            ->values();
     }
 
     /**
-     * Find the attribute's value in the given resource
+     * Validate the JSON (or array) sent by the form and set it on the model.
      *
-     * @param mixed $resource
-     * @param string $attribute
-     * @return array
+     * @param mixed $requestAttribute
+     * @param mixed $model
+     * @param mixed $attribute
      */
-    protected function extractValueFromResource($resource, $attribute)
+    protected function fillAttributeFromRequest(NovaRequest $request, $requestAttribute, $model, $attribute): void
+    {
+        // A field that is not on the form (hidden, readonly) must not overwrite the value with null.
+        if (! $request->exists($requestAttribute)) {
+            return;
+        }
+
+        $value = $request->input($requestAttribute);
+
+        if (is_string($value)) {
+            $value = json_decode($value, true);
+        }
+
+        $value = is_array($value) ? array_values($value) : null;
+
+        Validator::make([$this->attribute => $value], $this->getFormattedRules($request))->validate();
+
+        $model->{$attribute} = $value;
+    }
+
+    protected function extractValueFromResource(mixed $resource, string $attribute): array
     {
         $value = $this->resolveAttribute($resource, $attribute);
 
@@ -222,15 +219,15 @@ class NovaImageTags extends Field
 
         if ($value instanceof Collection) {
             $value = $value->toArray();
-        } else if (is_string($value)) {
+        } elseif (is_string($value)) {
             $value = json_decode($value, true) ?? [];
         }
 
-        // Fail silently in case data is invalid
-        if (!is_array($value)) return [];
+        // Invalid data: no rows.
+        if (! is_array($value)) {
+            return [];
+        }
 
-        return array_map(function ($item) {
-            return is_array($item) ? (object)$item : $item;
-        }, $value);
+        return array_map(fn (mixed $item) => is_array($item) ? (object) $item : $item, $value);
     }
 }
