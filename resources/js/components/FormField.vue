@@ -8,7 +8,7 @@
                     v-if="loadingError"
                     class="text-md text-red-500 font-medium"
                 >
-                    Dependent Image Loading Error
+                    {{ __('The image could not be loaded.') }}
                 </div>
                 <div class="relative block" v-else>
                     <img
@@ -33,7 +33,7 @@
 
             <div
                 v-for="(element, i) in rows"
-                :key="element[0].attribute"
+                :key="element[0].rowKey"
                 class="flex flex-col mt-3 border border-gray-200 dark:border-gray-900 dark:bg-gray-900 relative rounded-lg"
                 style="margin-left: 42px"
             >
@@ -48,10 +48,9 @@
                     </b>
 
                     <Icon
+                        v-if="canDeleteRows"
                         class="hover:opacity-50 text-danger-500 cursor-pointer"
-                        type="trash"
-                        width="22"
-                        height="22"
+                        name="trash"
                         @click="deleteRow(i)"
                     />
                 </div>
@@ -72,11 +71,14 @@
 </template>
 
 <script>
-    import { Errors } from 'form-backend-validation'
-    import { DependentFormField, HandlesValidationErrors } from 'laravel-nova'
+    // Nova 5: Errors comes from laravel-nova (form-backend-validation was removed), Icon from laravel-nova-ui.
+    import { DependentFormField, Errors, HandlesValidationErrors } from 'laravel-nova'
+    import { Icon } from 'laravel-nova-ui'
     import HandlesRepeatable from '../mixins/HandlesRepeatable';
 
     export default {
+        components: { Icon },
+
         mixins: [DependentFormField, HandlesValidationErrors, HandlesRepeatable],
 
         data: () => ({
@@ -91,7 +93,8 @@
 
                 let coords = {};
 
-                if (!this.loading && !this.loadingError) {
+                // setInitialValue() adds rows for minRows without a click.
+                if (e && this.$refs.picture && !this.loading && !this.loadingError) {
                     const pic = this.$refs.picture;
 
                     const bounds = pic.getBoundingClientRect();
@@ -122,6 +125,7 @@
                     return;
 
                 this.rows.splice(index, 1);
+                this.reindexRows();
             },
 
             changeField(value, rowIndex, fieldIndex) {
@@ -129,38 +133,44 @@
             },
 
             onSyncedField() {
-                this.loading = true;
-                this.loadingError = false;
-
-                this.toDataURL(this.currentField.image)
-                    .then(dataUrl => {
-                        if (dataUrl && dataUrl.indexOf('image/') !== -1) {
-                            this.loadingError = false;
-                            this.image = this.currentField.image
-                        } else {
-                            this.loadingError = true;
-                            this.image = null;
-                        }
-
-                        this.loading = false;
-                    });
+                this.loadImage(this.currentField.image);
             },
 
-            toDataURL: url => fetch(url)
-                .then(response => response.blob())
-                .then(blob => new Promise((resolve, reject) => {
-                    const reader = new FileReader()
-                    reader.onloadend = () => resolve(reader.result)
-                    reader.onerror = reject
-                    reader.readAsDataURL(blob)
-                })),
+            // Check the image with an <img>: fetch() failed for images on other hosts (CORS)
+            // and never finished without an image.
+            loadImage(url) {
+                this.loading = true;
+                this.loadingError = false;
+                this.image = null;
 
+                if (!url) {
+                    this.loading = false;
+                    this.loadingError = true;
+
+                    return Promise.resolve(false);
+                }
+
+                return new Promise((resolve) => {
+                    const img = new Image();
+
+                    img.onload = () => {
+                        this.image = url;
+                        this.loading = false;
+                        resolve(true);
+                    };
+                    img.onerror = () => {
+                        this.loadingError = true;
+                        this.loading = false;
+                        resolve(false);
+                    };
+                    img.src = url;
+                });
+            },
 
             /**
              * Fill the given FormData object with the field's internal value.
              */
             fill(formData) {
-                console.log(3, formData);
                 const ARR_REGEX = () => /\[\d+\]$/g;
                 const allValues = [];
 
@@ -206,7 +216,6 @@
                     allValues.push(rowValues);
                 }
 
-                console.log(JSON.stringify(allValues));
                 formData.append(this.currentField.attribute, JSON.stringify(allValues));
             },
         },
@@ -218,7 +227,8 @@
         computed: {
             repeatableValidation() {
                 const fields = this.fields;
-                const errors = this.errors.errors;
+                // Nova's Errors: all() returns the messages by key.
+                const errors = typeof this.errors?.all === 'function' ? this.errors.all() : (this.errors?.errors ?? {});
                 const repeaterAttr = this.currentField.attribute;
                 const safeRepeaterAttr = this.currentField.attribute.replace(/.{16}__/, '');
                 const erroredFieldLocales = {};
